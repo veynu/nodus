@@ -1,6 +1,6 @@
 # nodus
 
-[![CI](https://github.com/veynu/nodus/actions/workflows/ci.yml/badge.svg)](https://github.com/veynu/nodus/actions/workflows/ci.yml) [![CodeQL](https://github.com/veynu/nodus/actions/workflows/codeql.yml/badge.svg)](https://github.com/veynu/nodus/actions/workflows/codeql.yml) [![Release](https://github.com/veynu/nodus/actions/workflows/release.yml/badge.svg)](https://github.com/veynu/nodus/actions/workflows/release.yml) [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/veynu/nodus)
+[![CI](https://github.com/veynu/nodus/actions/workflows/ci.yml/badge.svg)](https://github.com/veynu/nodus/actions/workflows/ci.yml) [![CodeQL](https://github.com/veynu/nodus/actions/workflows/codeql.yml/badge.svg)](https://github.com/veynu/nodus/actions/workflows/codeql.yml) [![Release](https://github.com/veynu/nodus/actions/workflows/release.yml/badge.svg)](https://github.com/veynu/nodus/actions/workflows/release.yml) [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/veynu/nodus) [![Go Reference](https://pkg.go.dev/badge/github.com/veynu/nodus.svg)](https://pkg.go.dev/github.com/veynu/nodus) [![Go Version](https://img.shields.io/github/go-mod/go-version/veynu/nodus)](go.mod) [![License](https://img.shields.io/github/license/veynu/nodus)](LICENSE) [![Latest Release](https://img.shields.io/github/v/release/veynu/nodus)](https://github.com/veynu/nodus/releases)
 
 [English](README.md) | 简体中文
 
