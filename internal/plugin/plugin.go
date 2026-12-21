@@ -3,11 +3,11 @@ package plugin
 import "github.com/veynu/nodus/internal/core"
 
 type Plugin interface {
-	Enable(*core.Context) error
+	Enable(ctx *core.Context) error
 }
 
 type Disabler interface {
-	Disable(*core.Context) error
+	Disable(ctx *core.Context) error
 }
 
 type Func func(*core.Context) error

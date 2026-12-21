@@ -41,7 +41,9 @@ func New(parent context.Context) *Lifecycle {
 	if parent == nil {
 		parent = context.Background()
 	}
+
 	ctx, cancel := context.WithCancelCause(parent)
+
 	l := &Lifecycle{
 		baseContext: ctx,
 		cancel:      cancel,
@@ -55,6 +57,7 @@ func New(parent context.Context) *Lifecycle {
 		l.stop = context.AfterFunc(parent, func() { l.Stop(context.Cause(parent)) })
 		l.graph.Unlock()
 	}
+
 	return l
 }
 
@@ -69,14 +72,17 @@ func (l *Lifecycle) Child() *Lifecycle {
 		children: make(map[*Lifecycle]bool),
 	}
 	g := l.graph.lock()
+
 	ok := l.Active()
 	if ok {
 		l.children[c] = true
 	}
 	g.Unlock()
+
 	if !ok {
 		c.Stop(ErrClosed)
 	}
+
 	return c
 }
 
@@ -88,9 +94,11 @@ func (l *Lifecycle) Stop(cause error) {
 	if l.closing.Load() {
 		return
 	}
+
 	g := l.graph.lock()
 	if l.closing.Swap(true) {
 		g.Unlock()
+
 		return
 	}
 
@@ -98,15 +106,19 @@ func (l *Lifecycle) Stop(cause error) {
 	notify := l.observer
 	l.observer = nil
 	g.Unlock()
+
 	if l.stop != nil {
 		l.stop()
 	}
+
 	l.cancel(cause)
+
 	go func() {
 		var closed func(error)
 		if notify != nil {
 			closed = notify(context.Cause(l))
 		}
+
 		for _, c := range children {
 			if c.parent == l {
 				c.Stop(cause)
@@ -114,48 +126,62 @@ func (l *Lifecycle) Stop(cause error) {
 				c.Stop(ErrDependency)
 			}
 		}
+
 		var failures []error
+
 		for _, c := range children {
 			<-c.done
+
 			if c.err != nil {
 				failures = append(failures, c.err)
 			}
 		}
+
 		if l.busy.Add(math.MinInt64) != math.MinInt64 {
 			<-l.drained
 		}
+
 		for h := l.hooks.Swap(nil); h != nil; h = h.next {
 			if err := h.fn(); err != nil {
 				failures = append(failures, err)
 			}
 		}
+
 		g := l.graph.lock()
 		head := l.resources.Swap(nil)
 		g.Unlock()
+
 		for head != nil {
 			resource := head
 			head = resource.next
+
 			resource.next = nil
 			if err := resource.Close(); err != nil {
 				failures = append(failures, err)
 			}
 		}
+
 		if err := l.taskErr.Swap(nil); err != nil {
 			failures = append(failures, *err)
 		}
+
 		l.err = errors.Join(failures...)
+
 		g = l.graph.lock()
 		if l.parent != nil {
 			delete(l.parent.children, l)
 		}
+
 		if deps := l.uses.Swap(nil); deps != nil {
 			for d := range *deps {
 				delete(d.users, l)
 				delete(d.owner.children, l)
 			}
 		}
+
 		close(l.done)
 		g.Unlock()
+
 		if closed != nil {
 			closed(l.err)
 		}
@@ -166,11 +192,13 @@ func (l *Lifecycle) Close() error { return l.CloseContext(context.Background()) 
 
 func (l *Lifecycle) CloseContext(ctx context.Context) error {
 	l.Stop(context.Canceled)
+
 	select {
 	case <-l.done:
 		return l.err
 	default:
 	}
+
 	select {
 	case <-l.done:
 		return l.err
@@ -188,10 +216,12 @@ func (l *Lifecycle) BeforeCleanup(fn func() error) error {
 	if fn == nil {
 		return errors.New("nil cleanup hook")
 	}
+
 	if !l.Begin() {
 		return ErrClosed
 	}
 	defer l.End()
+
 	h := &hook{fn: fn}
 	for {
 		h.next = l.hooks.Load()

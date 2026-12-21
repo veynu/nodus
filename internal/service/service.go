@@ -18,8 +18,10 @@ func New(l *lifecycle.Lifecycle, registries ...*registry.Registry) *Services {
 	if len(registries) > 0 {
 		view.registry = registries[0]
 	}
+
 	if view.registry == nil {
 		view.registry = new(registry.Registry)
 	}
+
 	return view
 }

@@ -6,12 +6,14 @@ import (
 	"github.com/veynu/nodus/lifecycle"
 )
 
-type Services = impl.Services
-type Contract = impl.Contract
-type Descriptor = impl.Descriptor
-type Identity = impl.Identity
-type ChangeEvent = impl.ChangeEvent
-type ChangeKind = impl.ChangeKind
+type (
+	Services    = impl.Services
+	Contract    = impl.Contract
+	Descriptor  = impl.Descriptor
+	Identity    = impl.Identity
+	ChangeEvent = impl.ChangeEvent
+	ChangeKind  = impl.ChangeKind
+)
 
 const (
 	Registered   = impl.Registered
@@ -19,8 +21,10 @@ const (
 	Unregistered = impl.Unregistered
 )
 
-type Options = impl.Options
-type Unavailable = impl.Unavailable
+type (
+	Options     = impl.Options
+	Unavailable = impl.Unavailable
+)
 
 var ErrUnavailable = impl.ErrUnavailable
 

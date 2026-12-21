@@ -5,15 +5,17 @@ import (
 	impl "github.com/veynu/nodus/internal/plugin"
 )
 
-type Plugin = impl.Plugin
-type Manager = impl.Manager
-type Disabler = impl.Disabler
-type Func = impl.Func
-type Factory = impl.Factory
-type State = impl.State
-type ChangeKind = impl.ChangeKind
-type Snapshot = impl.Snapshot
-type ChangeEvent = impl.ChangeEvent
+type (
+	Plugin      = impl.Plugin
+	Manager     = impl.Manager
+	Disabler    = impl.Disabler
+	Func        = impl.Func
+	Factory     = impl.Factory
+	State       = impl.State
+	ChangeKind  = impl.ChangeKind
+	Snapshot    = impl.Snapshot
+	ChangeEvent = impl.ChangeEvent
+)
 
 const (
 	Registered   = impl.Registered

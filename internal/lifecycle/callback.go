@@ -12,6 +12,7 @@ func InCallback() bool {
 		if n == 0 {
 			return false
 		}
+
 		frames := runtime.CallersFrames(pcs[:n])
 		for {
 			f, more := frames.Next()
@@ -20,13 +21,16 @@ func InCallback() bool {
 				strings.HasSuffix(f.Function, "/internal/lifecycle.(*Registration).Close") {
 				return true
 			}
+
 			if !more {
 				break
 			}
 		}
+
 		if n < len(pcs) {
 			return false
 		}
+
 		skip += n
 	}
 }

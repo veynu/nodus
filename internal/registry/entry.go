@@ -30,25 +30,35 @@ func (e *Entry) Remove() bool {
 	e.imports.Range(func(key, _ any) bool {
 		r := key.(*Registry)
 		r.imports.Lock()
+
 		value, ok := e.imports.LoadAndDelete(r)
 		if !ok {
 			r.imports.Unlock()
+
 			return true
 		}
+
 		owners := value.(map[*lifecycle.Lifecycle]*batch)
+
 		r.remove(e)
+
 		var empty []io.Closer
+
 		for _, b := range owners {
 			delete(b.entries, e)
+
 			if len(b.entries) == 0 {
 				empty = append(empty, b.handle)
 			}
 		}
 		r.imports.Unlock()
+
 		for _, h := range empty {
-			h.Close()
+			_ = h.Close()
 		}
+
 		return true
 	})
+
 	return removed
 }

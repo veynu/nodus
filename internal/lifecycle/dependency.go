@@ -17,6 +17,7 @@ type graph struct {
 func (g *graph) lock() *graph {
 	for {
 		g.Lock()
+
 		next := g.next.Load()
 		if next == nil {
 			return g
@@ -41,11 +42,14 @@ func (l *Lifecycle) Dependency() *Dependency {
 func (d *Dependency) Close() error {
 	if !d.closing.CompareAndSwap(false, true) {
 		<-d.done
+
 		return d.err
 	}
+
 	g := d.owner.graph.lock()
 	users := slices.AppendSeq(make([]*Lifecycle, 0, len(d.users)), maps.Keys(d.users))
 	g.Unlock()
+
 	for _, u := range users {
 		u.Stop(ErrDependency)
 	}
@@ -54,7 +58,9 @@ func (d *Dependency) Close() error {
 		<-u.done
 		d.err = errors.Join(d.err, u.err)
 	}
+
 	close(d.done)
+
 	return d.err
 }
 
@@ -62,80 +68,103 @@ func (d *Dependency) Require(c *Lifecycle) error {
 	if !c.Active() || !d.owner.Active() || d.closing.Load() {
 		return ErrClosed
 	}
+
 	if c == d.owner {
 		return nil
 	}
+
 	if current := c.uses.Load(); current != nil {
 		if _, ok := (*current)[d]; ok {
 			return nil
 		}
 	}
+
 	var g *graph
 	for {
 		g = c.graph.lock()
+
 		other := d.owner.graph
 		for next := other.next.Load(); next != nil; next = other.next.Load() {
 			other = next
 		}
+
 		if g == other {
 			break
 		}
+
 		if !other.TryLock() {
 			g.Unlock()
 			other.lock().Unlock()
+
 			continue
 		}
 		if other.next.Load() != nil {
 			other.Unlock()
 			g.Unlock()
+
 			continue
 		}
+
 		if g.rank < other.rank {
 			g, other = other, g
 		} else if g.rank == other.rank {
 			g.rank++
 		}
+
 		other.next.Store(g)
 		other.Unlock()
+
 		break
 	}
+
 	defer g.Unlock()
+
 	if !c.Active() || !d.owner.Active() || d.closing.Load() {
 		return ErrClosed
 	}
+
 	if d.users[c] {
 		return nil
 	}
+
 	seen := map[*Lifecycle]bool{}
+
 	stack := []*Lifecycle{d.owner}
 	for len(stack) > 0 {
 		n := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
+
 		if n == c {
 			return ErrCycle
 		}
+
 		if seen[n] {
 			continue
 		}
+
 		seen[n] = true
 		if n.parent != nil {
 			stack = append(stack, n.parent)
 		}
+
 		if deps := n.uses.Load(); deps != nil {
 			for dep := range *deps {
 				stack = append(stack, dep.owner)
 			}
 		}
 	}
+
 	var deps map[*Dependency]struct{}
 	if current := c.uses.Load(); current != nil {
 		deps = maps.Clone(*current)
 	} else {
 		deps = make(map[*Dependency]struct{})
 	}
+
 	deps[d] = struct{}{}
 	d.users[c] = true
 	d.owner.children[c] = true
 	c.uses.Store(&deps)
+
 	return nil
 }

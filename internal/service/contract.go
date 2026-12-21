@@ -48,14 +48,17 @@ func (q *selection) Resolve(e *registry.Entry, names []string) (*provider, bool)
 			return nil, false
 		}
 	}
+
 	if len(names) == 0 {
 		return e.Value.(*provider), true
 	}
+
 	for _, name := range names {
 		if slices.Contains(e.Names, name) {
 			return e.Value.(*provider), true
 		}
 	}
+
 	return nil, false
 }
 
@@ -66,7 +69,9 @@ func (s Services) Service(contract Contract, instance ...string) *Services {
 	} else if len(instance) != 0 {
 		q.contract = Contract{}
 	}
+
 	s.selection = q
+
 	return &s
 }
 
@@ -80,17 +85,21 @@ func (s *Services) Export[T any]() iter.Seq[Descriptor] {
 			if !s.owner.Active() {
 				return
 			}
+
 			contract, ok := e.Contract.(Contract)
 			if !ok || !e.Active() {
 				continue
 			}
+
 			info := e.Value.(*provider)
 			if info.remote {
 				continue
 			}
+
 			if q := s.selection; q != nil && (q.contract != contract || q.instance != "" && q.instance != e.Instance) {
 				continue
 			}
+
 			if !yield(Descriptor{Contract: contract, Instance: e.Instance, Names: slices.Clone(e.Names[:info.aliases]), Priority: 255 - e.Priority}) {
 				return
 			}
@@ -102,11 +111,14 @@ func (s *Services) Import[T any](d Descriptor, proxy T) (io.Closer, error) {
 	if !d.Contract.Valid() || strings.TrimSpace(d.Instance) == "" || !utf8.ValidString(d.Instance) {
 		return nil, errors.New("invalid provider descriptor")
 	}
+
 	if q := s.selection; q != nil && (q.contract != d.Contract || q.instance != "" && q.instance != d.Instance) {
 		return nil, errors.New("provider descriptor does not match selection")
 	}
+
 	target := *s
 	target.selection = &selection{contract: d.Contract, instance: d.Instance}
 	target.importing = true
+
 	return target.Provide[T](proxy, Options{Names: d.Names, Priority: d.Priority})
 }

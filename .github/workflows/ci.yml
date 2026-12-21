@@ -66,8 +66,11 @@ jobs:
       pull-requests: write
     steps:
       - uses: Sn0wo2/actions/autofix@v1
+        if: env.AUTOFIX_TOKEN != ''
+        env:
+          AUTOFIX_TOKEN: ${{ secrets.AUTOFIX_TOKEN }}
         with:
           name: go
           body: Automated golangci-lint fixes from CI
           changed: ${{ needs.check.outputs.autofix }}
-          token: ${{ secrets.AUTOFIX_TOKEN || github.token }}
+          token: ${{ secrets.AUTOFIX_TOKEN }}

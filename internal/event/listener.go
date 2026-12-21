@@ -19,6 +19,7 @@ func (e *Events) Listen[T any](fn func(T) error, options ...Options) (io.Closer,
 	if e == nil || e.l == nil || e.r == nil {
 		return nil, errors.New("event: nil domain")
 	}
+
 	if fn == nil {
 		return nil, errors.New("event: nil listener")
 	}
@@ -27,18 +28,28 @@ func (e *Events) Listen[T any](fn func(T) error, options ...Options) (io.Closer,
 	if len(options) > 0 {
 		opt = options[0]
 	}
+
 	if !e.l.Begin() {
 		return nil, lifecycle.ErrClosed
 	}
+
 	defer e.l.End()
+
 	cb := &listener[T]{fn: fn, once: opt.Once}
 	entry := &cb.entry
 	entry.Type, entry.Priority, entry.Value = reflect.TypeFor[T](), opt.Priority, cb
-	entry.Registration = lifecycle.RegisterPending(e.l, lifecycle.CloseFunc(func() error { entry.Remove(); return nil }), nil)
+
+	entry.Registration = lifecycle.RegisterPending(e.l, lifecycle.CloseFunc(func() error {
+		entry.Remove()
+
+		return nil
+	}), nil)
 	if err := registry.Add(e.r, entry, nil); err != nil {
-		entry.Close()
+		_ = entry.Close()
+
 		return nil, err
 	}
+
 	return entry.Registration, nil
 }
 

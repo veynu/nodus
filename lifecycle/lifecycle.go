@@ -6,9 +6,11 @@ import (
 	impl "github.com/veynu/nodus/internal/lifecycle"
 )
 
-type Lifecycle = impl.Lifecycle
-type CloseFunc = impl.CloseFunc
-type Dependency = impl.Dependency
+type (
+	Lifecycle  = impl.Lifecycle
+	CloseFunc  = impl.CloseFunc
+	Dependency = impl.Dependency
+)
 
 var (
 	ErrReentrant  = impl.ErrReentrant
@@ -20,5 +22,7 @@ var (
 func New(parent context.Context) *Lifecycle { return impl.New(parent) }
 func InCallback() bool                      { return impl.InCallback() }
 
-type ClosingEvent = impl.ClosingEvent
-type ClosedEvent = impl.ClosedEvent
+type (
+	ClosingEvent = impl.ClosingEvent
+	ClosedEvent  = impl.ClosedEvent
+)

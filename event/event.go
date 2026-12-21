@@ -6,9 +6,11 @@ import (
 	"github.com/veynu/nodus/lifecycle"
 )
 
-type Events = impl.Events
-type Options = impl.Options
-type Stoppable = impl.Stoppable
+type (
+	Events    = impl.Events
+	Options   = impl.Options
+	Stoppable = impl.Stoppable
+)
 
 type Registry = registry.Registry
 
