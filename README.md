@@ -19,7 +19,6 @@ import (
 	"fmt"
 
 	"github.com/veynu/nodus"
-	"github.com/veynu/nodus/key"
 )
 
 type Greeter interface{ Greet() string }
@@ -35,10 +34,10 @@ func main() {
 		panic(err)
 	}
 
-	name := key.New[string]("demo", "name")
+	name := nodus.NewKey[string]("demo", "name")
 	ctx.Set(name, "world")
 
-	if _, err := ctx.Listen(func(ev *key.ChangeEvent[string]) error {
+	if _, err := ctx.Listen(func(ev *nodus.KeyChangeEvent[string]) error {
 		fmt.Printf("%s -> %q\n", ev.Key.Name(), ev.Value)
 
 		return nil
@@ -92,7 +91,7 @@ host, err := ctx.Run(func(c *nodus.Context) error {
 }, nodus.RunOptions{Restart: true})
 ```
 
-With `Restart` enabled, a run that fails with `*service.Unavailable` waits for a matching provider and starts again; a run killed by `lifecycle.ErrDependency` is restarted as well. The returned closer shuts the whole run down.
+With `Restart` enabled, a run that fails with `*nodus.Unavailable` waits for a matching provider and starts again; a run killed by `lifecycle.ErrDependency` is restarted as well. The returned closer shuts the whole run down.
 
 ## Lifecycle
 
@@ -106,7 +105,7 @@ Every context is a node in a lifecycle tree. Shutdown stops children first, then
 
 ## Services
 
-Providers are keyed by type, optionally scoped by `service.Contract` and selected by alias and priority.
+Providers are keyed by type, optionally scoped by `nodus.Contract` and selected by alias and priority.
 
 ```go
 _, err := ctx.Provide[Greeter](English{})
@@ -114,17 +113,17 @@ _, err := ctx.Provide[Greeter](English{})
 value, ok := ctx.Get[Greeter]()
 value, err := ctx.Require[Greeter]("formal")
 
-contract := service.Contract{Namespace: "app", Name: "greeter", Version: 1}
-_, err = ctx.Service(contract).Provide[Greeter](English{}, service.Options{
+contract := nodus.Contract{Namespace: "app", Name: "greeter", Version: 1}
+_, err = ctx.Service(contract).Provide[Greeter](English{}, nodus.Channel{
 	Names:    []string{"formal", "casual"},
 	Priority: 10,
 })
 ```
 
 - `Get` returns the highest-priority match, `All` iterates every match.
-- `Require` records a dependency on the provider's lifecycle and returns `*service.Unavailable` when nothing matches; `Unavailable.Wait` blocks until a provider appears.
+- `Require` records a dependency on the provider's lifecycle and returns `*nodus.Unavailable` when nothing matches; `Unavailable.Wait` blocks until a provider appears.
 - `Replace` swaps a provider that belongs to the same context and type, then closes the previous registration.
-- `Export` streams `service.Descriptor` values and `Import` re-registers one behind a local proxy; imported providers are marked remote and cannot be replaced locally.
+- `Export` streams `nodus.Descriptor` values and `Import` re-registers one behind a local proxy; imported providers are marked remote and cannot be replaced locally.
 
 ## Events
 
@@ -145,22 +144,22 @@ Listeners run in priority order and the first error aborts the dispatch. A value
 ## Keys
 
 ```go
-timeout := key.New[time.Duration]("app", "timeout")
+timeout := nodus.NewKey[time.Duration]("app", "timeout")
 
 ctx.Set(timeout, 5*time.Second)
 value, ok := ctx.Lookup(timeout)
 value = ctx.LookupOr(timeout, time.Second)
 ```
 
-The store is backed by `sync.Map` and `With` layers an overlay over the current store. `Set` publishes `key.ChangeEvent[T]` to matching listeners.
+The store is backed by `sync.Map` and `With` layers an overlay over the current store. `Set` publishes `nodus.KeyChangeEvent[T]` to matching listeners.
 
 ## Plugins
 
 ```go
-m := plugin.New(ctx)
+m := nodus.NewManager(ctx)
 
-err := m.RegisterFactory("greeter", func() plugin.Plugin {
-	return plugin.Func(func(c *nodus.Context) error {
+err := m.RegisterFactory("greeter", func() nodus.Plugin {
+	return nodus.Func(func(c *nodus.Context) error {
 		_, err := c.Provide[Greeter](English{})
 
 		return err
@@ -171,4 +170,4 @@ err = m.Enable("greeter")
 state, ok := m.State("greeter")
 ```
 
-Each enabled plugin runs in its own forked context, so disabling it closes everything it registered. `Restart` re-enables a plugin, `Unregister` removes it, `Names` lists registrations and `Disabler` adds cleanup that runs before the plugin context closes. Register, activate, deactivate, fail and unregister transitions are emitted as `plugin.ChangeEvent` on the host context.
+Each enabled plugin runs in its own forked context, so disabling it closes everything it registered. `Restart` re-enables a plugin, `Unregister` removes it, `Names` lists registrations and `Disabler` adds cleanup that runs before the plugin context closes. Register, activate, deactivate, fail and unregister transitions are emitted as `nodus.PluginChangeEvent` on the host context.

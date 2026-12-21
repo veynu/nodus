@@ -1,4 +1,4 @@
-package core
+package nodus
 
 import (
 	"context"
@@ -6,13 +6,12 @@ import (
 	"io"
 
 	"github.com/veynu/nodus/internal/lifecycle"
-	"github.com/veynu/nodus/internal/service"
 )
 
 func (c *Context) Run(fn func(*Context) error, options ...RunOptions) (io.Closer, error) {
 	restart := len(options) > 0 && options[0].Restart
 	host := c.Fork()
-	start := func() (*Context, *service.Unavailable, error) {
+	start := func() (*Context, *Unavailable, error) {
 		for {
 			child := host.Fork()
 
@@ -23,7 +22,7 @@ func (c *Context) Run(fn func(*Context) error, options ...RunOptions) (io.Closer
 
 			cleanup := child.Close()
 
-			var missing *service.Unavailable
+			var missing *Unavailable
 			if restart && cleanup == nil {
 				if errors.As(err, &missing) {
 					return nil, missing, nil

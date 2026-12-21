@@ -78,23 +78,20 @@ linters:
 
   exclusions:
     rules:
-      - path: internal/(core/(error|run)|lifecycle/lifecycle)\.go$
+      - path: ^((error|run)|internal/lifecycle/lifecycle)\.go$
         linters: [contextcheck]
-      - path: (internal/service/dependency|service/service)\.go$
+      - path: ^dependency\.go$
         text: 'the error type name `Unavailable`'
         linters: [errname]
-      - path: internal/(registry/(entry|join|registry)|event/registry|service/(contract|provider))\.go$
+      - path: ^(internal/(registry/(entry|join|registry)|event/registry)|contract|provider)\.go$
         linters: [forcetypeassert]
       - path: internal/registry/join\.go$
         text: 'Function name: Join,'
         linters: [maintidx]
-      - path: internal/service/service\.go$
-        text: 'methods of "Services"'
-        linters: [recvcheck]
-      - path: internal/core/run\.go$
+      - path: ^run\.go$
         source: 'return nil'
         linters: [nilerr]
-      - path: internal/(core/context|plugin/manager|registry/registry)\.go$
+      - path: ^(context|manager|internal/registry/registry)\.go$
         text: 'unexported method "(notifyLifecycle|transition|remove)"'
         linters: [funcorder]
 

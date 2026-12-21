@@ -1,18 +1,16 @@
-package plugin
-
-import "github.com/veynu/nodus/internal/core"
+package nodus
 
 type Plugin interface {
-	Enable(ctx *core.Context) error
+	Enable(ctx *Context) error
 }
 
 type Disabler interface {
-	Disable(ctx *core.Context) error
+	Disable(ctx *Context) error
 }
 
-type Func func(*core.Context) error
+type Func func(*Context) error
 
-func (f Func) Enable(c *core.Context) error { return f(c) }
+func (f Func) Enable(c *Context) error { return f(c) }
 
 type Factory func() Plugin
 
@@ -27,11 +25,11 @@ const (
 	Unregistering
 )
 
-type ChangeKind uint8
+type PluginChangeKind uint8
 
 const (
-	Registered ChangeKind = iota + 1
-	Unregistered
+	PluginRegistered PluginChangeKind = iota + 1
+	PluginUnregistered
 	Activated
 	Deactivated
 	Failed
@@ -40,13 +38,13 @@ const (
 type Snapshot struct {
 	State   State
 	Plugin  Plugin
-	Context *core.Context
+	Context *Context
 }
 
-type ChangeEvent struct {
+type PluginChangeEvent struct {
 	Manager           *Manager
 	Name              string
-	Kind              ChangeKind
+	Kind              PluginChangeKind
 	Previous, Current *Snapshot
 	Cause             error
 	Err               error

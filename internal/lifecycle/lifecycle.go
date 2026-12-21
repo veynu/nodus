@@ -6,6 +6,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"sync"
 	"sync/atomic"
 )
 
@@ -26,14 +27,15 @@ type Lifecycle struct {
 	parent    *Lifecycle
 	children  map[*Lifecycle]bool
 	uses      atomic.Pointer[map[*Dependency]struct{}]
-	resources atomic.Pointer[Registration]
+	mu        sync.Mutex
+	resources *Registration
 	busy      atomic.Int64
-	hooks     atomic.Pointer[hook]
+	hooks     []func() error
 	observer  func(error) func(error)
 	drained   chan struct{}
 	closing   atomic.Bool
 	done      chan struct{}
-	taskErr   atomic.Pointer[error]
+	taskErr   []error
 	err       error
 }
 
@@ -141,30 +143,39 @@ func (l *Lifecycle) Stop(cause error) {
 			<-l.drained
 		}
 
-		for h := l.hooks.Swap(nil); h != nil; h = h.next {
-			if err := h.fn(); err != nil {
+		for i := len(l.hooks) - 1; i >= 0; i-- {
+			if err := l.hooks[i](); err != nil {
 				failures = append(failures, err)
 			}
 		}
 
-		g := l.graph.lock()
-		head := l.resources.Swap(nil)
-		g.Unlock()
+		l.hooks = nil
 
-		for head != nil {
-			resource := head
-			head = resource.next
+		for {
+			l.mu.Lock()
+
+			resource := l.resources
+			if resource == nil {
+				l.mu.Unlock()
+
+				break
+			}
+
+			l.resources = resource.next
+			if l.resources != nil {
+				l.resources.prev = nil
+			}
 
 			resource.next = nil
+			l.mu.Unlock()
+
 			if err := resource.Close(); err != nil {
 				failures = append(failures, err)
 			}
 		}
 
-		if err := l.taskErr.Swap(nil); err != nil {
-			failures = append(failures, *err)
-		}
-
+		failures = append(failures, l.taskErr...)
+		l.taskErr = nil
 		l.err = errors.Join(failures...)
 
 		g = l.graph.lock()
@@ -207,11 +218,6 @@ func (l *Lifecycle) CloseContext(ctx context.Context) error {
 	}
 }
 
-type hook struct {
-	fn   func() error
-	next *hook
-}
-
 func (l *Lifecycle) BeforeCleanup(fn func() error) error {
 	if fn == nil {
 		return errors.New("nil cleanup hook")
@@ -222,13 +228,11 @@ func (l *Lifecycle) BeforeCleanup(fn func() error) error {
 	}
 	defer l.End()
 
-	h := &hook{fn: fn}
-	for {
-		h.next = l.hooks.Load()
-		if l.hooks.CompareAndSwap(h.next, h) {
-			return nil
-		}
-	}
+	l.mu.Lock()
+	l.hooks = append(l.hooks, fn)
+	l.mu.Unlock()
+
+	return nil
 }
 
 type ClosingEvent struct {

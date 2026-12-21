@@ -33,18 +33,9 @@ func (l *Lifecycle) Go(fn func(context.Context) error) error {
 		defer l.End()
 
 		if err := fn(l); err != nil && !errors.Is(err, l.Err()) {
-			for {
-				old := l.taskErr.Load()
-
-				next := err
-				if old != nil {
-					next = errors.Join(*old, err)
-				}
-
-				if l.taskErr.CompareAndSwap(old, &next) {
-					break
-				}
-			}
+			l.mu.Lock()
+			l.taskErr = append(l.taskErr, err)
+			l.mu.Unlock()
 
 			l.Stop(err)
 		}

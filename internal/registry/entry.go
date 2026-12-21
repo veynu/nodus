@@ -26,14 +26,16 @@ type Entry struct {
 }
 
 func (e *Entry) Remove() bool {
+	e.origin.mu.Lock()
 	removed := e.origin.remove(e)
+	e.origin.mu.Unlock()
 	e.imports.Range(func(key, _ any) bool {
 		r := key.(*Registry)
-		r.imports.Lock()
+		r.mu.Lock()
 
 		value, ok := e.imports.LoadAndDelete(r)
 		if !ok {
-			r.imports.Unlock()
+			r.mu.Unlock()
 
 			return true
 		}
@@ -51,7 +53,7 @@ func (e *Entry) Remove() bool {
 				empty = append(empty, b.handle)
 			}
 		}
-		r.imports.Unlock()
+		r.mu.Unlock()
 
 		for _, h := range empty {
 			_ = h.Close()

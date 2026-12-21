@@ -1,4 +1,4 @@
-package plugin
+package nodus
 
 import (
 	"context"
@@ -8,12 +8,11 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/veynu/nodus/internal/core"
 	"github.com/veynu/nodus/internal/lifecycle"
 )
 
 type Manager struct {
-	host    *core.Context
+	host    *Context
 	mu      sync.Mutex
 	plugins map[string]*entry
 }
@@ -21,10 +20,10 @@ type Manager struct {
 type entry struct {
 	factory    Factory
 	transition State
-	child      *core.Context
+	child      *Context
 }
 
-func New(parent *core.Context) *Manager {
+func NewManager(parent *Context) *Manager {
 	m := &Manager{plugins: make(map[string]*entry)}
 	if parent != nil {
 		m.host = parent.Fork()
@@ -35,8 +34,8 @@ func New(parent *core.Context) *Manager {
 			m.mu.Unlock()
 
 			for name := range plugins {
-				core.Notify(m.host, func() *ChangeEvent {
-					return &ChangeEvent{Manager: m, Name: name, Kind: Unregistered, Previous: &Snapshot{State: Disabled}, Cause: context.Cause(m.host)}
+				notify(m.host, func() *PluginChangeEvent {
+					return &PluginChangeEvent{Manager: m, Name: name, Kind: PluginUnregistered, Previous: &Snapshot{State: Disabled}, Cause: context.Cause(m.host)}
 				})
 			}
 
@@ -90,8 +89,8 @@ func (m *Manager) RegisterFactory(name string, factory Factory) error {
 
 	m.plugins[name] = &entry{factory: factory}
 	m.mu.Unlock()
-	core.Notify(m.host, func() *ChangeEvent {
-		ev := &ChangeEvent{Manager: m, Name: name, Kind: Registered, Current: &Snapshot{State: Disabled}}
+	notify(m.host, func() *PluginChangeEvent {
+		ev := &PluginChangeEvent{Manager: m, Name: name, Kind: PluginRegistered, Current: &Snapshot{State: Disabled}}
 		if old != nil {
 			ev.Previous = &Snapshot{State: Disabled}
 		}
@@ -195,7 +194,7 @@ func (m *Manager) transition(name string, action State) (err error) {
 	m.mu.Unlock()
 
 	var (
-		child    *core.Context
+		child    *Context
 		instance Plugin
 	)
 
@@ -224,8 +223,8 @@ func (m *Manager) transition(name string, action State) (err error) {
 			return
 		}
 
-		core.Notify(m.host, func() *ChangeEvent {
-			ev := &ChangeEvent{Manager: m, Name: name, Err: err}
+		notify(m.host, func() *PluginChangeEvent {
+			ev := &PluginChangeEvent{Manager: m, Name: name, Err: err}
 
 			switch {
 			case keep:
@@ -233,7 +232,7 @@ func (m *Manager) transition(name string, action State) (err error) {
 				ev.Previous = &Snapshot{State: Disabled}
 				ev.Current = &Snapshot{State: Enabled, Plugin: instance, Context: child}
 			case action == Unregistering:
-				ev.Kind = Unregistered
+				ev.Kind = PluginUnregistered
 				ev.Previous = &Snapshot{State: Disabled}
 			default:
 				ev.Kind = Failed
@@ -276,8 +275,8 @@ func (m *Manager) transition(name string, action State) (err error) {
 				failure = d.Disable(child)
 			}
 
-			core.Notify(m.host, func() *ChangeEvent {
-				return &ChangeEvent{Manager: m, Name: name, Kind: Deactivated, Previous: &Snapshot{State: Enabled, Plugin: instance, Context: child}, Current: &Snapshot{State: Disabled}, Cause: context.Cause(child), Err: failure}
+			notify(m.host, func() *PluginChangeEvent {
+				return &PluginChangeEvent{Manager: m, Name: name, Kind: Deactivated, Previous: &Snapshot{State: Enabled, Plugin: instance, Context: child}, Current: &Snapshot{State: Disabled}, Cause: context.Cause(child), Err: failure}
 			})
 
 			return failure

@@ -1,4 +1,4 @@
-package service
+package nodus
 
 import (
 	"context"
@@ -47,7 +47,7 @@ func (u *Unavailable) Wait(ctx context.Context) error {
 	}
 }
 
-func (s *Services) Require[T any](names ...string) (T, error) {
+func (s *services) Require[T any](names ...string) (T, error) {
 	var zero T
 
 	t := reflect.TypeFor[T]()

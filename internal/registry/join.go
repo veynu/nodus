@@ -17,8 +17,8 @@ type batch struct {
 
 func (b *batch) Close() error {
 	r := b.target
-	r.imports.Lock()
-	defer r.imports.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 
 	var removed [2]map[reflect.Type]int
 
@@ -49,38 +49,34 @@ func (b *batch) Close() error {
 	}
 
 	if removed[0] != nil || removed[1] != nil {
-		for {
-			current := r.data.Load()
+		current := r.data.Load()
 
-			next := current.edit(removed[0] != nil, removed[1] != nil)
-			for domain, index := range []map[reflect.Type][]*Entry{next.providers, next.listeners} {
-				for t, count := range removed[domain] {
-					list := index[t]
-					if len(list) == count {
-						delete(index, t)
+		next := current.edit(removed[0] != nil, removed[1] != nil)
+		for domain, index := range []map[reflect.Type][]*Entry{next.providers, next.listeners} {
+			for t, count := range removed[domain] {
+				list := index[t]
+				if len(list) == count {
+					delete(index, t)
 
-						continue
-					}
-
-					keep := make([]*Entry, 0, len(list)-count)
-					for _, e := range list {
-						if !b.entries[e] {
-							keep = append(keep, e)
-						}
-					}
-
-					index[t] = keep
+					continue
 				}
+
+				keep := make([]*Entry, 0, len(list)-count)
+				for _, e := range list {
+					if !b.entries[e] {
+						keep = append(keep, e)
+					}
+				}
+
+				index[t] = keep
 			}
+		}
 
-			if r.data.CompareAndSwap(current, next) {
-				for t := range removed[0] {
-					if ch, ok := r.changed.LoadAndDelete(t); ok {
-						close(ch.(chan struct{}))
-					}
-				}
+		r.data.Store(next)
 
-				break
+		for t := range removed[0] {
+			if ch, ok := r.changed.LoadAndDelete(t); ok {
+				close(ch.(chan struct{}))
 			}
 		}
 	}
@@ -96,12 +92,12 @@ func Join(r, src *Registry, l *lifecycle.Lifecycle, match func(*Entry) bool) err
 		return nil
 	}
 
-	r.imports.Lock()
+	r.mu.Lock()
 
 	var cleanup io.Closer
 
 	defer func() {
-		r.imports.Unlock()
+		r.mu.Unlock()
 
 		if cleanup != nil {
 			_ = cleanup.Close()
@@ -173,92 +169,88 @@ func Join(r, src *Registry, l *lifecycle.Lifecycle, match func(*Entry) bool) err
 		return nil
 	}
 
-	for {
-		current := r.data.Load()
+	current := r.data.Load()
 
-		next := s
-		if !full || current != nil && (len(current.providers) != 0 || len(current.listeners) != 0) {
-			next = current.edit(changed[0], changed[1])
-			for domain, target := range [2]map[reflect.Type][]*Entry{next.providers, next.listeners} {
-				if !changed[domain] {
+	next := s
+	if !full || current != nil && (len(current.providers) != 0 || len(current.listeners) != 0) {
+		next = current.edit(changed[0], changed[1])
+		for domain, target := range [2]map[reflect.Type][]*Entry{next.providers, next.listeners} {
+			if !changed[domain] {
+				continue
+			}
+
+			for t, list := range indexes[domain] {
+				added := 0
+
+				for _, e := range list {
+					if b.entries[e] {
+						added++
+					}
+				}
+
+				if added == 0 {
 					continue
 				}
 
-				for t, list := range indexes[domain] {
-					added := 0
+				local := target[t]
+				if len(local) == 0 && added == len(list) {
+					target[t] = list
 
-					for _, e := range list {
-						if b.entries[e] {
-							added++
-						}
-					}
-
-					if added == 0 {
-						continue
-					}
-
-					local := target[t]
-					if len(local) == 0 && added == len(list) {
-						target[t] = list
-
-						continue
-					}
-
-					merged := make([]*Entry, 0, len(local)+added)
-
-					for _, e := range list {
-						if !b.entries[e] {
-							continue
-						}
-
-						for len(local) > 0 && local[0].Priority <= e.Priority {
-							merged = append(merged, local[0])
-							local = local[1:]
-						}
-
-						merged = append(merged, e)
-					}
-
-					target[t] = append(merged, local...)
-				}
-			}
-		}
-
-		if changed[0] && current != nil {
-			for e, added := range b.entries {
-				if !added || e.Provider == nil || e.Contract == nil {
 					continue
 				}
 
-				for t, list := range current.providers {
-					for _, other := range list {
-						if other.Contract != e.Contract || (t == e.Type && other.Instance != e.Instance) || !other.Active() {
-							continue
-						}
+				merged := make([]*Entry, 0, len(local)+added)
 
-						for item := range b.entries {
-							value, _ := item.imports.Load(r)
-							owners := value.(map[*lifecycle.Lifecycle]*batch)
-							delete(owners, l)
-
-							if len(owners) == 0 {
-								item.imports.Delete(r)
-							}
-						}
-
-						clear(b.entries)
-						cleanup = b.handle
-
-						return errors.New("join: conflicting contract type or provider instance")
+				for _, e := range list {
+					if !b.entries[e] {
+						continue
 					}
-				}
-			}
-		}
 
-		if r.data.CompareAndSwap(current, next) {
-			break
+					for len(local) > 0 && local[0].Priority <= e.Priority {
+						merged = append(merged, local[0])
+						local = local[1:]
+					}
+
+					merged = append(merged, e)
+				}
+
+				target[t] = append(merged, local...)
+			}
 		}
 	}
+
+	if changed[0] && current != nil {
+		for e, added := range b.entries {
+			if !added || e.Provider == nil || e.Contract == nil {
+				continue
+			}
+
+			for t, list := range current.providers {
+				for _, other := range list {
+					if other.Contract != e.Contract || (t == e.Type && other.Instance != e.Instance) || !other.Active() {
+						continue
+					}
+
+					for item := range b.entries {
+						value, _ := item.imports.Load(r)
+						owners := value.(map[*lifecycle.Lifecycle]*batch)
+						delete(owners, l)
+
+						if len(owners) == 0 {
+							item.imports.Delete(r)
+						}
+					}
+
+					clear(b.entries)
+					cleanup = b.handle
+
+					return errors.New("join: conflicting contract type or provider instance")
+				}
+			}
+		}
+	}
+
+	r.data.Store(next)
 
 	for e, added := range b.entries {
 		if added && e.Provider != nil {

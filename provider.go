@@ -1,4 +1,4 @@
-package service
+package nodus
 
 import (
 	"context"
@@ -22,16 +22,16 @@ type Identity struct {
 	Remote bool
 }
 
-type ChangeKind uint8
+type ServiceChangeKind uint8
 
 const (
-	Registered ChangeKind = iota + 1
-	Replaced
-	Unregistered
+	ServiceRegistered ServiceChangeKind = iota + 1
+	ServiceReplaced
+	ServiceUnregistered
 )
 
-type ChangeEvent struct {
-	Kind              ChangeKind
+type ServiceChangeEvent struct {
+	Kind              ServiceChangeKind
 	Previous, Current *Identity
 	Cause             error
 }
@@ -45,15 +45,15 @@ type provider struct {
 	dependency *lifecycle.Dependency
 }
 
-type Options struct {
+type Channel struct {
 	Names    []string
 	Priority uint8
 }
 
 func (p *provider) Close() error { return p.entry.Close() }
 
-func (s *Services) Provide[T any](value T, options ...Options) (io.Closer, error) {
-	var o Options
+func (s *services) Provide[T any](value T, options ...Channel) (io.Closer, error) {
+	var o Channel
 	if len(options) > 0 {
 		o = options[0]
 	}
@@ -124,12 +124,12 @@ func (s *Services) Provide[T any](value T, options ...Options) (io.Closer, error
 
 	finish := func() {
 		if ready.Swap(true) {
-			event.Notify(r, nil, func() *ChangeEvent {
+			event.Notify(r, nil, func() *ServiceChangeEvent {
 				if removalErr == nil {
 					removalErr = context.Cause(e.Owner)
 				}
 
-				return &ChangeEvent{Kind: Unregistered, Previous: identity(e), Cause: removalErr}
+				return &ServiceChangeEvent{Kind: ServiceUnregistered, Previous: identity(e), Cause: removalErr}
 			})
 		}
 	}
@@ -160,18 +160,18 @@ func (s *Services) Provide[T any](value T, options ...Options) (io.Closer, error
 
 	defer finish()
 
-	event.Notify(r, nil, func() *ChangeEvent {
+	event.Notify(r, nil, func() *ServiceChangeEvent {
 		if previous != nil {
-			return &ChangeEvent{Kind: Replaced, Previous: identity(previous), Current: identity(e), Cause: err}
+			return &ServiceChangeEvent{Kind: ServiceReplaced, Previous: identity(previous), Current: identity(e), Cause: err}
 		}
 
-		return &ChangeEvent{Kind: Registered, Current: identity(e)}
+		return &ServiceChangeEvent{Kind: ServiceRegistered, Current: identity(e)}
 	})
 
 	return p, err
 }
 
-func (s *Services) Replace[T any](old io.Closer, value T, options ...Options) (io.Closer, error) {
+func (s *services) Replace[T any](old io.Closer, value T, options ...Channel) (io.Closer, error) {
 	p, ok := old.(*provider)
 	if !ok || p == nil {
 		return nil, errors.New("invalid service registration")

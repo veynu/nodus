@@ -1,4 +1,4 @@
-package service
+package nodus
 
 import (
 	"errors"
@@ -9,8 +9,17 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/veynu/nodus/internal/lifecycle"
 	"github.com/veynu/nodus/internal/registry"
 )
+
+type services struct {
+	owner     *lifecycle.Lifecycle
+	registry  *registry.Registry
+	selection *selection
+	previous  *registry.Entry
+	importing bool
+}
 
 type Contract struct {
 	Namespace string
@@ -43,26 +52,18 @@ func (q *selection) Resolve(e *registry.Entry, names []string) (*provider, bool)
 		if e.Contract != nil {
 			return nil, false
 		}
-	} else {
-		if e.Contract != q.contract || q.instance != "" && q.instance != e.Instance {
-			return nil, false
-		}
+	} else if e.Contract != q.contract || q.instance != "" && q.instance != e.Instance {
+		return nil, false
 	}
 
-	if len(names) == 0 {
-		return e.Value.(*provider), true
+	if len(names) > 0 && !slices.ContainsFunc(names, func(name string) bool { return slices.Contains(e.Names, name) }) {
+		return nil, false
 	}
 
-	for _, name := range names {
-		if slices.Contains(e.Names, name) {
-			return e.Value.(*provider), true
-		}
-	}
-
-	return nil, false
+	return e.Value.(*provider), true
 }
 
-func (s Services) Service(contract Contract, instance ...string) *Services {
+func (s *services) Service(contract Contract, instance ...string) *services {
 	q := &selection{contract: contract}
 	if len(instance) == 1 && strings.TrimSpace(instance[0]) != "" && utf8.ValidString(instance[0]) {
 		q.instance = instance[0]
@@ -70,16 +71,17 @@ func (s Services) Service(contract Contract, instance ...string) *Services {
 		q.contract = Contract{}
 	}
 
-	s.selection = q
+	view := *s
+	view.selection = q
 
-	return &s
+	return &view
 }
 
-func (s *Services) Changes[T any]() <-chan struct{} {
+func (s *services) Changes[T any]() <-chan struct{} {
 	return s.registry.Changes(reflect.TypeFor[T]())
 }
 
-func (s *Services) Export[T any]() iter.Seq[Descriptor] {
+func (s *services) Export[T any]() iter.Seq[Descriptor] {
 	return func(yield func(Descriptor) bool) {
 		for _, e := range registry.Providers(s.registry, reflect.TypeFor[T]()) {
 			if !s.owner.Active() {
@@ -107,7 +109,7 @@ func (s *Services) Export[T any]() iter.Seq[Descriptor] {
 	}
 }
 
-func (s *Services) Import[T any](d Descriptor, proxy T) (io.Closer, error) {
+func (s *services) Import[T any](d Descriptor, proxy T) (io.Closer, error) {
 	if !d.Contract.Valid() || strings.TrimSpace(d.Instance) == "" || !utf8.ValidString(d.Instance) {
 		return nil, errors.New("invalid provider descriptor")
 	}
@@ -120,5 +122,5 @@ func (s *Services) Import[T any](d Descriptor, proxy T) (io.Closer, error) {
 	target.selection = &selection{contract: d.Contract, instance: d.Instance}
 	target.importing = true
 
-	return target.Provide[T](proxy, Options{Names: d.Names, Priority: d.Priority})
+	return target.Provide[T](proxy, Channel{Names: d.Names, Priority: d.Priority})
 }

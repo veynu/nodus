@@ -54,10 +54,17 @@ func (d *Dependency) Close() error {
 		u.Stop(ErrDependency)
 	}
 
+	var failures []error
+
 	for _, u := range users {
 		<-u.done
-		d.err = errors.Join(d.err, u.err)
+
+		if u.err != nil {
+			failures = append(failures, u.err)
+		}
 	}
+
+	d.err = errors.Join(failures...)
 
 	close(d.done)
 

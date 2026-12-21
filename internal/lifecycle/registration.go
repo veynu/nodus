@@ -11,13 +11,13 @@ type CloseFunc func() error
 func (f CloseFunc) Close() error { return f() }
 
 type Registration struct {
-	after    func(error)
-	Owner    *Lifecycle
-	resource io.Closer
-	next     *Registration
-	started  atomic.Bool
-	done     chan struct{}
-	err      error
+	after      func(error)
+	Owner      *Lifecycle
+	resource   io.Closer
+	prev, next *Registration
+	started    atomic.Bool
+	done       chan struct{}
+	err        error
 }
 
 func (r *Registration) Active() bool { return !r.started.Load() && r.Owner.Active() }
@@ -39,23 +39,19 @@ func (r *Registration) Revoke() bool {
 	r.err = r.resource.Close()
 	r.resource = nil
 
-	if l.resources.Load() != nil {
-		g := l.graph.lock()
-		if head := l.resources.Load(); head != nil {
-			if head != r || !l.resources.CompareAndSwap(r, r.next) {
-				for prev := l.resources.Load(); prev != nil; prev = prev.next {
-					if prev.next == r {
-						prev.next = r.next
-
-						break
-					}
-				}
-			}
-
-			r.next = nil
-		}
-		g.Unlock()
+	l.mu.Lock()
+	if r.prev != nil {
+		r.prev.next = r.next
+	} else if l.resources == r {
+		l.resources = r.next
 	}
+
+	if r.next != nil {
+		r.next.prev = r.prev
+	}
+
+	r.prev, r.next = nil, nil
+	l.mu.Unlock()
 
 	close(r.done)
 
@@ -84,12 +80,15 @@ func (l *Lifecycle) Register(resource io.Closer) (io.Closer, error) {
 
 func RegisterPending(l *Lifecycle, resource io.Closer, after func(error)) *Registration {
 	r := &Registration{after: after, Owner: l, resource: resource, done: make(chan struct{})}
-	for {
-		r.next = l.resources.Load()
-		if l.resources.CompareAndSwap(r.next, r) {
-			break
-		}
+	l.mu.Lock()
+
+	r.next = l.resources
+	if r.next != nil {
+		r.next.prev = r
 	}
+
+	l.resources = r
+	l.mu.Unlock()
 
 	return r
 }
