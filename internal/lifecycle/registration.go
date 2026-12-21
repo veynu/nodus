@@ -4,35 +4,36 @@ import (
 	"errors"
 	"io"
 	"sync/atomic"
-
-	"github.com/veynu/nodus/internal/utils"
 )
 
-type registration struct {
-	owner    *Lifecycle
+type CloseFunc func() error
+
+func (f CloseFunc) Close() error { return f() }
+
+type Registration struct {
+	after    func(error)
+	Owner    *Lifecycle
 	resource io.Closer
-	next     *registration
+	next     *Registration
 	started  atomic.Bool
 	done     chan struct{}
 	err      error
 }
 
-func (r *registration) Close() error {
-	if !r.started.CompareAndSwap(false, true) {
-		select {
-		case <-r.done:
-			return r.err
-		default:
-		}
-		if utils.InCallback() {
-			return ErrReentrant
-		}
+func (r *Registration) Active() bool { return !r.started.Load() && r.Owner.Active() }
+
+func (r *Registration) Close() error {
+	if !r.Revoke() {
 		<-r.done
-		return r.err
 	}
-	l := r.owner
-	l.cleaning.Add(1)
-	defer l.cleaning.Add(-1)
+	return r.err
+}
+
+func (r *Registration) Revoke() bool {
+	if !r.started.CompareAndSwap(false, true) {
+		return false
+	}
+	l := r.Owner
 	r.err = r.resource.Close()
 	r.resource = nil
 	if l.resources.Load() != nil {
@@ -51,7 +52,11 @@ func (r *registration) Close() error {
 		g.Unlock()
 	}
 	close(r.done)
-	return r.err
+	if r.after != nil {
+		r.after(r.err)
+		r.after = nil
+	}
+	return true
 }
 
 func (l *Lifecycle) Register(resource io.Closer) (io.Closer, error) {
@@ -61,15 +66,20 @@ func (l *Lifecycle) Register(resource io.Closer) (io.Closer, error) {
 	if !l.Begin() {
 		return nil, ErrClosed
 	}
-	r := &registration{owner: l, resource: resource, done: make(chan struct{})}
+	r := RegisterPending(l, resource, nil)
+	l.End()
+	return r, nil
+}
+
+func RegisterPending(l *Lifecycle, resource io.Closer, after func(error)) *Registration {
+	r := &Registration{after: after, Owner: l, resource: resource, done: make(chan struct{})}
 	for {
 		r.next = l.resources.Load()
 		if l.resources.CompareAndSwap(r.next, r) {
 			break
 		}
 	}
-	l.End()
-	return r, nil
+	return r
 }
 
 func (l *Lifecycle) Initialize(init func() (io.Closer, error)) (io.Closer, error) {

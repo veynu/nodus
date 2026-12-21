@@ -4,11 +4,10 @@ import (
 	"context"
 
 	impl "github.com/veynu/nodus/internal/lifecycle"
-	"github.com/veynu/nodus/internal/utils"
 )
 
 type Lifecycle = impl.Lifecycle
-type CloseFunc = utils.CloseFunc
+type CloseFunc = impl.CloseFunc
 type Dependency = impl.Dependency
 
 var (
@@ -19,4 +18,7 @@ var (
 )
 
 func New(parent context.Context) *Lifecycle { return impl.New(parent) }
-func InCallback() bool                      { return utils.InCallback() }
+func InCallback() bool                      { return impl.InCallback() }
+
+type ClosingEvent = impl.ClosingEvent
+type ClosedEvent = impl.ClosedEvent

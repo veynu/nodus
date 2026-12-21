@@ -3,10 +3,10 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"maps"
 	"math"
+	"slices"
 	"sync/atomic"
-
-	"github.com/veynu/nodus/internal/utils"
 )
 
 var (
@@ -26,9 +26,10 @@ type Lifecycle struct {
 	parent    *Lifecycle
 	children  map[*Lifecycle]bool
 	uses      atomic.Pointer[map[*Dependency]struct{}]
-	resources atomic.Pointer[registration]
+	resources atomic.Pointer[Registration]
 	busy      atomic.Int64
-	cleaning  atomic.Int64
+	hooks     atomic.Pointer[hook]
+	observer  func(error) func(error)
 	drained   chan struct{}
 	closing   atomic.Bool
 	done      chan struct{}
@@ -93,16 +94,19 @@ func (l *Lifecycle) Stop(cause error) {
 		return
 	}
 
-	children := make([]*Lifecycle, 0, len(l.children))
-	for c := range l.children {
-		children = append(children, c)
-	}
+	children := slices.AppendSeq(make([]*Lifecycle, 0, len(l.children)), maps.Keys(l.children))
+	notify := l.observer
+	l.observer = nil
 	g.Unlock()
 	if l.stop != nil {
 		l.stop()
 	}
 	l.cancel(cause)
 	go func() {
+		var closed func(error)
+		if notify != nil {
+			closed = notify(context.Cause(l))
+		}
 		for _, c := range children {
 			if c.parent == l {
 				c.Stop(cause)
@@ -120,16 +124,21 @@ func (l *Lifecycle) Stop(cause error) {
 		if l.busy.Add(math.MinInt64) != math.MinInt64 {
 			<-l.drained
 		}
+		for h := l.hooks.Swap(nil); h != nil; h = h.next {
+			if err := h.fn(); err != nil {
+				failures = append(failures, err)
+			}
+		}
 		g := l.graph.lock()
 		head := l.resources.Swap(nil)
 		g.Unlock()
 		for head != nil {
-			next := head.next
-			head.next = nil
-			if err := head.Close(); err != nil {
+			resource := head
+			head = resource.next
+			resource.next = nil
+			if err := resource.Close(); err != nil {
 				failures = append(failures, err)
 			}
-			head = next
 		}
 		if err := l.taskErr.Swap(nil); err != nil {
 			failures = append(failures, *err)
@@ -147,6 +156,9 @@ func (l *Lifecycle) Stop(cause error) {
 		}
 		close(l.done)
 		g.Unlock()
+		if closed != nil {
+			closed(l.err)
+		}
 	}()
 }
 
@@ -159,31 +171,51 @@ func (l *Lifecycle) CloseContext(ctx context.Context) error {
 		return l.err
 	default:
 	}
-	if utils.InCallback() {
-		g := l.graph.lock()
-		seen := make(map[*Lifecycle]bool)
-		stack := []*Lifecycle{l}
-		for len(stack) > 0 {
-			n := stack[len(stack)-1]
-			stack = stack[:len(stack)-1]
-			if seen[n] {
-				continue
-			}
-			seen[n] = true
-			if n.busy.Load()&math.MaxInt64 != 0 || n.cleaning.Load() != 0 {
-				g.Unlock()
-				return ErrReentrant
-			}
-			for c := range n.children {
-				stack = append(stack, c)
-			}
-		}
-		g.Unlock()
-	}
 	select {
 	case <-l.done:
 		return l.err
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+type hook struct {
+	fn   func() error
+	next *hook
+}
+
+func (l *Lifecycle) BeforeCleanup(fn func() error) error {
+	if fn == nil {
+		return errors.New("nil cleanup hook")
+	}
+	if !l.Begin() {
+		return ErrClosed
+	}
+	defer l.End()
+	h := &hook{fn: fn}
+	for {
+		h.next = l.hooks.Load()
+		if l.hooks.CompareAndSwap(h.next, h) {
+			return nil
+		}
+	}
+}
+
+type ClosingEvent struct {
+	Source *Lifecycle
+	Cause  error
+}
+
+type ClosedEvent struct {
+	Source *Lifecycle
+	Cause  error
+	Err    error
+}
+
+func Observe(l *Lifecycle, fn func(error) func(error)) {
+	g := l.graph.lock()
+	if !l.closing.Load() {
+		l.observer = fn
+	}
+	g.Unlock()
 }

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/veynu/nodus/internal/scope"
+	"github.com/veynu/nodus/internal/registry"
 )
 
 type Contract struct {
@@ -34,32 +34,29 @@ type selection struct {
 	instance string
 }
 
-type binding struct {
-	selection
-	remote bool
-	value  any
-}
-
-func (q *selection) Resolve(e *scope.Entry, names []string) (any, bool) {
+func (q *selection) Resolve(e *registry.Entry, names []string) (*provider, bool) {
 	if !e.Active() {
 		return nil, false
 	}
-	value := e.Value
-	b, bound := value.(*binding)
+
 	if q == nil {
-		if bound {
+		if e.Contract != nil {
 			return nil, false
 		}
 	} else {
-		if !bound || b.contract != q.contract || q.instance != "" && q.instance != b.instance {
+		if e.Contract != q.contract || q.instance != "" && q.instance != e.Instance {
 			return nil, false
 		}
-		value = b.value
 	}
-	if len(names) > 0 && !slices.ContainsFunc(names, func(n string) bool { return slices.Contains(e.Names, n) }) {
-		return nil, false
+	if len(names) == 0 {
+		return e.Value.(*provider), true
 	}
-	return value, true
+	for _, name := range names {
+		if slices.Contains(e.Names, name) {
+			return e.Value.(*provider), true
+		}
+	}
+	return nil, false
 }
 
 func (s Services) Service(contract Contract, instance ...string) *Services {
@@ -79,18 +76,22 @@ func (s *Services) Changes[T any]() <-chan struct{} {
 
 func (s *Services) Export[T any]() iter.Seq[Descriptor] {
 	return func(yield func(Descriptor) bool) {
-		for _, e := range s.registry.Providers(reflect.TypeFor[T]()) {
+		for _, e := range registry.Providers(s.registry, reflect.TypeFor[T]()) {
 			if !s.owner.Active() {
 				return
 			}
-			b, ok := e.Value.(*binding)
-			if !ok || b.remote || !e.Active() {
+			contract, ok := e.Contract.(Contract)
+			if !ok || !e.Active() {
 				continue
 			}
-			if q := s.selection; q != nil && (q.contract != b.contract || q.instance != "" && q.instance != b.instance) {
+			info := e.Value.(*provider)
+			if info.remote {
 				continue
 			}
-			if !yield(Descriptor{Contract: b.contract, Instance: b.instance, Names: slices.Clone(e.Names), Priority: 255 - e.Priority}) {
+			if q := s.selection; q != nil && (q.contract != contract || q.instance != "" && q.instance != e.Instance) {
+				continue
+			}
+			if !yield(Descriptor{Contract: contract, Instance: e.Instance, Names: slices.Clone(e.Names[:info.aliases]), Priority: 255 - e.Priority}) {
 				return
 			}
 		}
@@ -104,21 +105,8 @@ func (s *Services) Import[T any](d Descriptor, proxy T) (io.Closer, error) {
 	if q := s.selection; q != nil && (q.contract != d.Contract || q.instance != "" && q.instance != d.Instance) {
 		return nil, errors.New("provider descriptor does not match selection")
 	}
-	for _, n := range d.Names {
-		if !utf8.ValidString(n) {
-			return nil, errors.New("invalid provider alias")
-		}
-	}
-	id := selection{contract: d.Contract, instance: d.Instance}
-	return s.registry.Add(&scope.Entry{
-		Type:       reflect.TypeFor[T](),
-		Names:      slices.Clone(d.Names),
-		Value:      &binding{selection: id, remote: true, value: proxy},
-		Owner:      s.owner,
-		Priority:   255 - d.Priority,
-		Dependency: s.owner.Dependency(),
-	}, nil, func(e *scope.Entry) bool {
-		b, ok := e.Value.(*binding)
-		return ok && b.selection == id && e.Active()
-	})
+	target := *s
+	target.selection = &selection{contract: d.Contract, instance: d.Instance}
+	target.importing = true
+	return target.Provide[T](proxy, Options{Names: d.Names, Priority: d.Priority})
 }

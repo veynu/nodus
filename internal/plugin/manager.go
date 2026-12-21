@@ -5,264 +5,258 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"strconv"
-	"sync/atomic"
-
-	"github.com/parquet-go/bitpack/unsafecast"
+	"slices"
+	"sync"
 
 	"github.com/veynu/nodus/internal/core"
 	"github.com/veynu/nodus/internal/lifecycle"
-	"github.com/veynu/nodus/internal/utils"
 )
 
-type stateError struct {
-	name, reason string
-}
-
-func (e *stateError) Error() string {
-	buf := make([]byte, 0, len("plugin \"\" ")+len(e.name)+len(e.reason))
-	buf = append(buf, "plugin "...)
-	buf = strconv.AppendQuote(buf, e.name)
-	buf = append(buf, ' ')
-	buf = append(buf, e.reason...)
-	return unsafecast.String(buf)
-}
-
 type Manager struct {
-	parent   *core.Context
-	plugins  atomic.Pointer[registry]
-	closeErr error
-}
-
-type registry struct {
-	entries map[string]*atomic.Pointer[entry]
-	done    chan struct{}
+	host    *core.Context
+	mu      sync.Mutex
+	plugins map[string]*entry
 }
 
 type entry struct {
-	plugin Plugin
-	child  *core.Context
-	done   chan struct{}
+	factory    Factory
+	transition State
+	child      *core.Context
 }
 
 func New(parent *core.Context) *Manager {
-	m := &Manager{parent: parent}
-	m.plugins.Store(&registry{entries: make(map[string]*atomic.Pointer[entry])})
+	m := &Manager{plugins: make(map[string]*entry)}
+	if parent != nil {
+		m.host = parent.Fork()
+		m.host.Register(lifecycle.CloseFunc(func() error {
+			m.mu.Lock()
+			plugins := m.plugins
+			m.plugins = nil
+			m.mu.Unlock()
+			for name := range plugins {
+				core.Notify(m.host, func() *ChangeEvent {
+					return &ChangeEvent{Manager: m, Name: name, Kind: Unregistered, Previous: &Snapshot{State: Disabled}, Cause: context.Cause(m.host)}
+				})
+			}
+			return nil
+		}))
+	}
 	return m
 }
 
 func (m *Manager) Register(name string, plugin Plugin) error {
-	if name == "" {
-		return errors.New("plugin: name must not be empty")
-	}
 	if plugin == nil {
 		return errors.New("plugin: plugin must not be nil")
 	}
-	next := &entry{plugin: plugin}
-	for {
-		r := m.plugins.Load()
-		if r == nil {
-			return &stateError{name, "is not registered"}
+	return m.RegisterFactory(name, func() Plugin { return plugin })
+}
+
+func (m *Manager) RegisterFactory(name string, factory Factory) error {
+	if name == "" {
+		return errors.New("plugin: name must not be empty")
+	}
+	if factory == nil {
+		return errors.New("plugin: factory must not be nil")
+	}
+	m.mu.Lock()
+	if m.host == nil || !m.host.Active() {
+		m.mu.Unlock()
+		return errors.New("plugin: manager is closed or has no active parent")
+	}
+	old := m.plugins[name]
+	if old != nil && old.transition != 0 {
+		m.mu.Unlock()
+		return fmt.Errorf("plugin %q is transitioning", name)
+	}
+	if old != nil && old.child != nil {
+		select {
+		case <-old.child.Closed():
+		default:
+			m.mu.Unlock()
+			return fmt.Errorf("plugin %q is enabled or transitioning", name)
 		}
-		if r.done != nil {
-			return errors.New("plugin: manager is closed")
+	}
+	m.plugins[name] = &entry{factory: factory}
+	m.mu.Unlock()
+	core.Notify(m.host, func() *ChangeEvent {
+		ev := &ChangeEvent{Manager: m, Name: name, Kind: Registered, Current: &Snapshot{State: Disabled}}
+		if old != nil {
+			ev.Previous = &Snapshot{State: Disabled}
 		}
-		if slot := r.entries[name]; slot != nil {
-			old := slot.Load()
-			if old == nil {
-				return errors.New("plugin: manager is closed")
-			}
-			if old.child != nil || old.done != nil {
-				return &stateError{name, "is enabled or transitioning"}
-			}
-			if slot.CompareAndSwap(old, next) {
-				return nil
-			}
-			continue
-		}
-		entries := maps.Clone(r.entries)
-		entries[name] = new(atomic.Pointer[entry])
-		entries[name].Store(next)
-		if m.plugins.CompareAndSwap(r, &registry{entries: entries}) {
-			return nil
-		}
+		return ev
+	})
+	return nil
+}
+
+func (m *Manager) Names() []string {
+	m.mu.Lock()
+	names := slices.Collect(maps.Keys(m.plugins))
+	m.mu.Unlock()
+	slices.Sort(names)
+	return names
+}
+
+func (m *Manager) State(name string) (State, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e := m.plugins[name]
+	if e == nil {
+		return Disabled, false
+	}
+	if e.transition != 0 {
+		return e.transition, true
+	}
+	if e.child == nil {
+		return Disabled, true
+	}
+	if e.child.Active() {
+		return Enabled, true
+	}
+	select {
+	case <-e.child.Closed():
+		return Disabled, true
+	default:
+		return Disabling, true
 	}
 }
 
-func (m *Manager) Enable(name string) error {
-	return m.enable(name, false)
-}
+func (m *Manager) Enable(name string) error { return m.transition(name, Enabling) }
 
-func (m *Manager) Restart(name string) error {
-	return m.enable(name, true)
-}
+func (m *Manager) Restart(name string) error { return m.transition(name, Restarting) }
 
-func (m *Manager) enable(name string, restart bool) (err error) {
-	r := m.plugins.Load()
-	if r == nil {
-		return &stateError{name, "is not registered"}
+func (m *Manager) Disable(name string) error { return m.transition(name, Disabling) }
+
+func (m *Manager) Unregister(name string) error { return m.transition(name, Unregistering) }
+
+func (m *Manager) transition(name string, action State) (err error) {
+	m.mu.Lock()
+	if m.host == nil || !m.host.Active() {
+		m.mu.Unlock()
+		return lifecycle.ErrClosed
 	}
-	if r.done != nil {
-		return errors.New("plugin: manager is closed")
+	e := m.plugins[name]
+	switch {
+	case e == nil:
+		m.mu.Unlock()
+		return fmt.Errorf("plugin %q is not registered", name)
+	case e.transition != 0:
+		m.mu.Unlock()
+		return fmt.Errorf("plugin %q is transitioning", name)
+	case action == Enabling && e.child != nil && e.child.Active(), action == Disabling && e.child == nil:
+		m.mu.Unlock()
+		return nil
 	}
-	slot := r.entries[name]
-	if slot == nil {
-		return &stateError{name, "is not registered"}
-	}
-	var busy *entry
-	for {
-		e := slot.Load()
-		switch {
-		case e == nil:
-			return errors.New("plugin: manager is closed")
-		case e.done != nil:
-			return &stateError{name, "is transitioning"}
-		case !restart && e.child != nil && e.child.Active():
-			return nil
-		case m.parent == nil:
-			return errors.New("plugin: parent context is nil")
+	old := e.child
+	if old != nil && !old.Active() {
+		select {
+		case <-old.Closed():
+			old = nil
+			e.child = nil
+		default:
+			m.mu.Unlock()
+			return fmt.Errorf("plugin %q is transitioning", name)
 		}
-		busy = &entry{plugin: e.plugin, child: e.child, done: make(chan struct{})}
-		if slot.CompareAndSwap(e, busy) {
-			break
-		}
 	}
-	defer close(busy.done)
+	if !m.host.Begin() {
+		m.mu.Unlock()
+		return lifecycle.ErrClosed
+	}
+	e.transition = action
+	m.mu.Unlock()
+
 	var child *core.Context
+	var instance Plugin
 	keep := false
 	defer func() {
 		if !keep && child != nil {
+			child.Stop(err)
 			if cleanup := child.Close(); cleanup != nil {
 				err = errors.Join(err, fmt.Errorf("plugin %q rollback: %w", name, cleanup))
 			}
 		}
-		if !keep {
-			child = nil
+		m.mu.Lock()
+		e.transition, e.child = 0, nil
+		if action == Unregistering {
+			delete(m.plugins, name)
+		} else if keep {
+			e.child = child
 		}
-		slot.CompareAndSwap(busy, &entry{plugin: busy.plugin, child: child})
+		m.mu.Unlock()
+		m.host.End()
+		if child == nil && action != Unregistering {
+			return
+		}
+		core.Notify(m.host, func() *ChangeEvent {
+			ev := &ChangeEvent{Manager: m, Name: name, Err: err}
+			switch {
+			case keep:
+				ev.Kind = Activated
+				ev.Previous = &Snapshot{State: Disabled}
+				ev.Current = &Snapshot{State: Enabled, Plugin: instance, Context: child}
+			case action == Unregistering:
+				ev.Kind = Unregistered
+				ev.Previous = &Snapshot{State: Disabled}
+			default:
+				ev.Kind = Failed
+				ev.Previous = &Snapshot{State: action, Plugin: instance, Context: child}
+				ev.Current = &Snapshot{State: Disabled}
+				ev.Cause = context.Cause(child)
+			}
+			return ev
+		})
 	}()
-	if old := busy.child; old != nil {
-		err = old.Close()
-		if restart && err != nil {
+	if old != nil {
+		if err = old.Close(); err != nil {
 			return err
 		}
 	}
-	child = m.parent.Fork()
-	next := &entry{plugin: busy.plugin, child: child, done: busy.done}
-	if !slot.CompareAndSwap(busy, next) {
-		return errors.Join(err, errors.New("plugin: manager is closed"))
+	if action == Disabling || action == Unregistering {
+		return nil
 	}
-	busy = next
-	if m.plugins.Load().done != nil {
-		return errors.Join(err, errors.New("plugin: manager is closed"))
-	}
-	if initErr := child.Do(func() error { return busy.plugin.Enable(child) }); initErr != nil {
-		if err == nil {
-			return initErr
+
+	child = m.host.Fork()
+	return child.Do(func() error {
+		instance = e.factory()
+		if instance == nil {
+			return errors.New("plugin: factory returned nil")
 		}
-		return errors.Join(err, initErr)
-	}
-	keep = m.plugins.Load().done == nil && child.Active()
-	if !keep {
-		return errors.Join(err, errors.New("plugin: closed during enable"))
-	}
-	return err
+		enabled := false
+		if err := child.BeforeCleanup(func() error {
+			if !enabled {
+				return nil
+			}
+			var failure error
+			if d, ok := instance.(Disabler); ok {
+				failure = d.Disable(child)
+			}
+			core.Notify(m.host, func() *ChangeEvent {
+				return &ChangeEvent{Manager: m, Name: name, Kind: Deactivated, Previous: &Snapshot{State: Enabled, Plugin: instance, Context: child}, Current: &Snapshot{State: Disabled}, Cause: context.Cause(child), Err: failure}
+			})
+			return failure
+		}); err != nil {
+			return err
+		}
+		if err := instance.Enable(child); err != nil {
+			return err
+		}
+		enabled = true
+		keep = m.host.Active() && child.Active()
+		if !keep {
+			return errors.New("plugin: closed during enable")
+		}
+		return nil
+	})
 }
 
-func (m *Manager) Disable(name string) error {
-	r := m.plugins.Load()
-	if r == nil {
-		return &stateError{name, "is not registered"}
-	}
-	slot := r.entries[name]
-	if slot == nil {
-		return &stateError{name, "is not registered"}
-	}
-	for {
-		e := slot.Load()
-		if e == nil {
-			return nil
-		}
-		if e.done != nil {
-			return &stateError{name, "is transitioning"}
-		}
-		if e.child == nil || r.done != nil {
-			return nil
-		}
-		busy := &entry{plugin: e.plugin, child: e.child, done: make(chan struct{})}
-		if slot.CompareAndSwap(e, busy) {
-			defer close(busy.done)
-			defer slot.CompareAndSwap(busy, &entry{plugin: e.plugin})
-			return e.child.Close()
-		}
+func (m *Manager) Stop() {
+	if m.host != nil {
+		m.host.Stop(context.Canceled)
 	}
 }
 
 func (m *Manager) Close() error {
-	var r *registry
-	for {
-		r = m.plugins.Load()
-		if r == nil {
-			m.plugins.CompareAndSwap(nil, &registry{entries: make(map[string]*atomic.Pointer[entry])})
-			continue
-		}
-		if done := r.done; done != nil {
-			select {
-			case <-done:
-				return m.closeErr
-			default:
-			}
-			if utils.InCallback() {
-				return lifecycle.ErrReentrant
-			}
-			<-done
-			return m.closeErr
-		}
-		closed := &registry{entries: r.entries, done: make(chan struct{})}
-		if m.plugins.CompareAndSwap(r, closed) {
-			r = closed
-			break
-		}
+	if m.host == nil {
+		return nil
 	}
-	children := make(map[string]*core.Context)
-	var pending []chan struct{}
-	for name, slot := range r.entries {
-		e := slot.Swap(nil)
-		if e.done != nil {
-			pending = append(pending, e.done)
-		}
-		if e.child != nil {
-			children[name] = e.child
-			e.child.Stop(context.Canceled)
-		}
-	}
-	finish := func() {
-		for _, done := range pending {
-			<-done
-		}
-		var errs []error
-		for name, child := range children {
-			if err := child.Close(); err != nil {
-				errs = append(errs, fmt.Errorf("plugin %q: %w", name, err))
-			}
-		}
-		m.closeErr = errors.Join(errs...)
-		close(r.done)
-	}
-	if utils.InCallback() {
-		if len(pending) != 0 {
-			go finish()
-			return lifecycle.ErrReentrant
-		}
-		for _, child := range children {
-			select {
-			case <-child.Closed():
-			default:
-				go finish()
-				return lifecycle.ErrReentrant
-			}
-		}
-	}
-	finish()
-	return m.closeErr
+	return m.host.Close()
 }

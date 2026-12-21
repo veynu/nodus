@@ -1,8 +1,7 @@
-package scope
+package registry
 
 import (
 	"errors"
-	"io"
 	"maps"
 	"reflect"
 	"slices"
@@ -10,7 +9,6 @@ import (
 	"sync/atomic"
 
 	"github.com/veynu/nodus/internal/lifecycle"
-	"github.com/veynu/nodus/internal/utils"
 )
 
 type snapshot struct {
@@ -32,40 +30,37 @@ func (s *snapshot) edit(providers, listeners bool) *snapshot {
 	return &next
 }
 
-func (r *Registry) remove(e *Entry) {
+func (r *Registry) remove(e *Entry) bool {
 	for {
 		current := r.data.Load()
 		if current == nil {
-			return
+			return false
 		}
 		list := current.providers[e.Type]
-		if e.Dependency == nil {
+		if e.Provider == nil {
 			list = current.listeners[e.Type]
 		}
 		i := slices.Index(list, e)
 		if i < 0 {
-			return
+			return false
 		}
-		next := current.edit(e.Dependency != nil, e.Dependency == nil)
+		next := current.edit(e.Provider != nil, e.Provider == nil)
 		index := next.providers
-		if e.Dependency == nil {
+		if e.Provider == nil {
 			index = next.listeners
 		}
 		if len(list) == 1 {
 			delete(index, e.Type)
 		} else {
-			next := make([]*Entry, len(list)-1)
-			copy(next, list[:i])
-			copy(next[i:], list[i+1:])
-			index[e.Type] = next
+			index[e.Type] = slices.Concat(list[:i], list[i+1:])
 		}
 		if r.data.CompareAndSwap(current, next) {
-			if e.Dependency != nil {
+			if e.Provider != nil {
 				if ch, ok := r.changed.LoadAndDelete(e.Type); ok {
 					close(ch.(chan struct{}))
 				}
 			}
-			return
+			return true
 		}
 	}
 }
@@ -76,14 +71,14 @@ type Registry struct {
 	changed sync.Map
 }
 
-func (r *Registry) Providers(t reflect.Type) []*Entry {
+func Providers(r *Registry, t reflect.Type) []*Entry {
 	if s := r.data.Load(); s != nil {
 		return s.providers[t]
 	}
 	return nil
 }
 
-func (r *Registry) Listeners(t reflect.Type) []*Entry {
+func Listeners(r *Registry, t reflect.Type) []*Entry {
 	if s := r.data.Load(); s != nil {
 		return s.listeners[t]
 	}
@@ -98,41 +93,35 @@ func (r *Registry) Changes(t reflect.Type) <-chan struct{} {
 	return ch.(chan struct{})
 }
 
-func (r *Registry) Add(e, old *Entry, conflicts func(*Entry) bool) (io.Closer, error) {
-	if !e.Owner.Begin() {
-		return nil, lifecycle.ErrClosed
-	}
+func Add(r *Registry, e, old *Entry) error {
 	e.origin = r
-	var err error
-	e.registration, err = e.Owner.Register(utils.CloseFunc(func() error {
-		e.Claim()
-		return nil
-	}))
-	if err != nil {
-		e.Owner.End()
-		return nil, err
-	}
 	for {
-		current := r.data.Load()
-		if conflicts != nil && current != nil && slices.ContainsFunc(current.providers[e.Type], conflicts) {
-			e.registration.Close()
-			e.Owner.End()
-			return nil, errors.New("provider instance already registered")
+		if !e.Active() {
+			return lifecycle.ErrClosed
 		}
+		current := r.data.Load()
+		if e.Provider != nil && e.Contract != nil && current != nil {
+			for t, list := range current.providers {
+				for _, other := range list {
+					if other.Contract == e.Contract && other != old && (t != e.Type || other.Instance == e.Instance) && other.Active() {
+						return errors.New("conflicting contract type or provider instance")
+					}
+				}
+			}
+		}
+
 		oldIndex := -1
 		if old != nil {
 			if current != nil {
 				oldIndex = slices.Index(current.providers[e.Type], old)
 			}
-			if oldIndex < 0 || old.origin != r || old.Owner != e.Owner || old.Type != e.Type || old.Dependency == nil || !old.Active() {
-				e.registration.Close()
-				e.Owner.End()
-				return nil, errors.New("invalid service replacement")
+			if oldIndex < 0 || old.origin != r || old.Type != e.Type || old.Provider == nil || !old.Active() {
+				return errors.New("invalid service replacement")
 			}
 		}
-		next := current.edit(e.Dependency != nil, e.Dependency == nil)
+		next := current.edit(e.Provider != nil, e.Provider == nil)
 		index := next.providers
-		if e.Dependency == nil {
+		if e.Provider == nil {
 			index = next.listeners
 		}
 		list := index[e.Type]
@@ -140,40 +129,22 @@ func (r *Registry) Add(e, old *Entry, conflicts func(*Entry) bool) (io.Closer, e
 		for i > 0 && list[i-1].Priority > e.Priority {
 			i--
 		}
-		size := len(list)
-		if oldIndex < 0 {
-			size++
-		}
-		updated := make([]*Entry, size)
 		switch {
 		case oldIndex < 0:
-			copy(updated, list[:i])
-			updated[i] = e
-			copy(updated[i+1:], list[i:])
+			index[e.Type] = slices.Concat(list[:i], []*Entry{e}, list[i:])
 		case oldIndex < i:
-			copy(updated, list[:oldIndex])
-			copy(updated[oldIndex:], list[oldIndex+1:i])
-			updated[i-1] = e
-			copy(updated[i:], list[i:])
+			index[e.Type] = slices.Concat(list[:oldIndex], list[oldIndex+1:i], []*Entry{e}, list[i:])
 		default:
-			copy(updated, list[:i])
-			updated[i] = e
-			copy(updated[i+1:], list[i:oldIndex])
-			copy(updated[oldIndex+1:], list[oldIndex+1:])
+			index[e.Type] = slices.Concat(list[:i], []*Entry{e}, list[i:oldIndex], list[oldIndex+1:])
 		}
-		index[e.Type] = updated
 		if r.data.CompareAndSwap(current, next) {
 			break
 		}
 	}
-	if e.Dependency != nil {
+	if e.Provider != nil {
 		if ch, ok := r.changed.LoadAndDelete(e.Type); ok {
 			close(ch.(chan struct{}))
 		}
 	}
-	e.Owner.End()
-	if old != nil {
-		return e, old.Close()
-	}
-	return e, nil
+	return nil
 }

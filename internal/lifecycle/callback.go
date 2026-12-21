@@ -1,4 +1,4 @@
-package utils
+package lifecycle
 
 import (
 	"runtime"
@@ -17,7 +17,7 @@ func InCallback() bool {
 			f, more := frames.Next()
 			if strings.HasSuffix(f.Function, "/internal/lifecycle.(*Lifecycle).Do") ||
 				strings.HasSuffix(f.Function, "/internal/lifecycle.(*Lifecycle).Go.func1") ||
-				strings.HasSuffix(f.Function, "/internal/lifecycle.(*registration).Close") {
+				strings.HasSuffix(f.Function, "/internal/lifecycle.(*Registration).Close") {
 				return true
 			}
 			if !more {

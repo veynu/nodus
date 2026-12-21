@@ -2,7 +2,7 @@ package event
 
 import (
 	"github.com/veynu/nodus/internal/lifecycle"
-	"github.com/veynu/nodus/internal/scope"
+	"github.com/veynu/nodus/internal/registry"
 )
 
 type Stoppable interface {
@@ -11,16 +11,16 @@ type Stoppable interface {
 
 type Events struct {
 	l *lifecycle.Lifecycle
-	r *scope.Registry
+	r *registry.Registry
 }
 
-func New(l *lifecycle.Lifecycle, registries ...*scope.Registry) *Events {
-	var r *scope.Registry
+func New(l *lifecycle.Lifecycle, registries ...*registry.Registry) *Events {
+	view := &Events{l: l}
 	if len(registries) > 0 {
-		r = registries[0]
+		view.r = registries[0]
 	}
-	if r == nil {
-		r = new(scope.Registry)
+	if view.r == nil {
+		view.r = new(registry.Registry)
 	}
-	return &Events{l: l, r: r}
+	return view
 }

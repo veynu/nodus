@@ -3,10 +3,9 @@ package lifecycle
 import (
 	"errors"
 	"maps"
+	"slices"
 	"sync"
 	"sync/atomic"
-
-	"github.com/veynu/nodus/internal/utils"
 )
 
 type graph struct {
@@ -41,39 +40,21 @@ func (l *Lifecycle) Dependency() *Dependency {
 
 func (d *Dependency) Close() error {
 	if !d.closing.CompareAndSwap(false, true) {
-		done := d.done
-		select {
-		case <-done:
-			return d.err
-		default:
-		}
-		if utils.InCallback() {
-			return ErrReentrant
-		}
-		<-done
+		<-d.done
 		return d.err
 	}
 	g := d.owner.graph.lock()
-	users := make([]*Lifecycle, 0, len(d.users))
-	for u := range d.users {
-		users = append(users, u)
-	}
+	users := slices.AppendSeq(make([]*Lifecycle, 0, len(d.users)), maps.Keys(d.users))
 	g.Unlock()
 	for _, u := range users {
 		u.Stop(ErrDependency)
 	}
-	drain := func() {
-		for _, u := range users {
-			<-u.done
-			d.err = errors.Join(d.err, u.err)
-		}
-		close(d.done)
+
+	for _, u := range users {
+		<-u.done
+		d.err = errors.Join(d.err, u.err)
 	}
-	if len(users) > 0 && utils.InCallback() {
-		go drain()
-		return ErrReentrant
-	}
-	drain()
+	close(d.done)
 	return d.err
 }
 
@@ -93,8 +74,8 @@ func (d *Dependency) Require(c *Lifecycle) error {
 	for {
 		g = c.graph.lock()
 		other := d.owner.graph
-		for other.next.Load() != nil {
-			other = other.next.Load()
+		for next := other.next.Load(); next != nil; next = other.next.Load() {
+			other = next
 		}
 		if g == other {
 			break

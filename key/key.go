@@ -6,3 +6,5 @@ type Key[T any] = impl.Key[T]
 type Store = impl.Store
 
 func New[T any](namespace, name string) Key[T] { return impl.New[T](namespace, name) }
+
+type ChangeEvent[T any] = impl.ChangeEvent[T]

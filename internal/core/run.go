@@ -19,8 +19,6 @@ func (c *Context) Run(fn func(*Context) error, options ...RunOptions) (io.Closer
 			if err == nil {
 				return child, nil, nil
 			}
-			child.Stop(context.Canceled)
-			<-child.Closed()
 			cleanup := child.Close()
 			var missing *service.Unavailable
 			if restart && cleanup == nil {

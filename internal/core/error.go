@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/veynu/nodus/internal/utils"
+	"github.com/veynu/nodus/internal/lifecycle"
 )
 
 type ErrorHandler func(*Context, error) error
@@ -28,7 +28,7 @@ func (c *Context) Register(resource io.Closer) (io.Closer, error) {
 	if c.handler == nil || resource == nil {
 		return c.life.Register(resource)
 	}
-	return c.life.Register(utils.CloseFunc(func() error {
+	return c.life.Register(lifecycle.CloseFunc(func() error {
 		if err := resource.Close(); err != nil {
 			return c.handler(c, err)
 		}
@@ -45,7 +45,7 @@ func (c *Context) Initialize(init func() (io.Closer, error)) (io.Closer, error) 
 		if resource == nil {
 			return nil, err
 		}
-		return utils.CloseFunc(func() error {
+		return lifecycle.CloseFunc(func() error {
 			if cleanup := resource.Close(); cleanup != nil {
 				return c.handler(c, cleanup)
 			}

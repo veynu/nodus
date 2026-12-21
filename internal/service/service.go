@@ -2,23 +2,24 @@ package service
 
 import (
 	"github.com/veynu/nodus/internal/lifecycle"
-	"github.com/veynu/nodus/internal/scope"
+	"github.com/veynu/nodus/internal/registry"
 )
 
 type Services struct {
 	owner     *lifecycle.Lifecycle
-	registry  *scope.Registry
+	registry  *registry.Registry
 	selection *selection
-	previous  *scope.Entry
+	previous  *registry.Entry
+	importing bool
 }
 
-func New(l *lifecycle.Lifecycle, registries ...*scope.Registry) *Services {
-	var r *scope.Registry
+func New(l *lifecycle.Lifecycle, registries ...*registry.Registry) *Services {
+	view := &Services{owner: l}
 	if len(registries) > 0 {
-		r = registries[0]
+		view.registry = registries[0]
 	}
-	if r == nil {
-		r = new(scope.Registry)
+	if view.registry == nil {
+		view.registry = new(registry.Registry)
 	}
-	return &Services{owner: l, registry: r}
+	return view
 }

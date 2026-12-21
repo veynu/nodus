@@ -4,8 +4,10 @@ import (
 	"errors"
 	"io"
 	"reflect"
+	"sync"
 
-	"github.com/veynu/nodus/internal/scope"
+	"github.com/veynu/nodus/internal/lifecycle"
+	"github.com/veynu/nodus/internal/registry"
 )
 
 type Options struct {
@@ -25,16 +27,26 @@ func (e *Events) Listen[T any](fn func(T) error, options ...Options) (io.Closer,
 	if len(options) > 0 {
 		opt = options[0]
 	}
-	entry := &scope.Entry{
-		Type:     reflect.TypeFor[T](),
-		Priority: opt.Priority,
-		Owner:    e.l,
+	if !e.l.Begin() {
+		return nil, lifecycle.ErrClosed
 	}
-	entry.Value = listener[T]{fn: fn, once: opt.Once}
-	return e.r.Add(entry, nil, nil)
+	defer e.l.End()
+	cb := &listener[T]{fn: fn, once: opt.Once}
+	entry := &cb.entry
+	entry.Type, entry.Priority, entry.Value = reflect.TypeFor[T](), opt.Priority, cb
+	entry.Registration = lifecycle.RegisterPending(e.l, lifecycle.CloseFunc(func() error { entry.Remove(); return nil }), nil)
+	if err := registry.Add(e.r, entry, nil); err != nil {
+		entry.Close()
+		return nil, err
+	}
+	return entry.Registration, nil
 }
 
 type listener[T any] struct {
-	fn   func(T) error
-	once bool
+	entry   registry.Entry
+	fn      func(T) error
+	once    bool
+	mu      sync.Mutex
+	running bool
+	pending []T
 }

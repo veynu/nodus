@@ -1,6 +1,7 @@
-package scope
+package registry
 
 import (
+	"errors"
 	"io"
 	"reflect"
 
@@ -29,7 +30,7 @@ func (b *batch) Close() error {
 				e.imports.Delete(r)
 				b.entries[e] = true
 				domain := 0
-				if e.Dependency == nil {
+				if e.Provider == nil {
 					domain = 1
 				}
 				if removed[domain] == nil {
@@ -73,13 +74,19 @@ func (b *batch) Close() error {
 	return nil
 }
 
-func (r *Registry) Join(src *Registry, l *lifecycle.Lifecycle, match func(*Entry) bool) error {
+func Join(r, src *Registry, l *lifecycle.Lifecycle, match func(*Entry) bool) error {
 	s := src.data.Load()
 	if r == src || s == nil {
 		return nil
 	}
 	r.imports.Lock()
-	defer r.imports.Unlock()
+	var cleanup io.Closer
+	defer func() {
+		r.imports.Unlock()
+		if cleanup != nil {
+			cleanup.Close()
+		}
+	}()
 	var b *batch
 	full := true
 	var changed [2]bool
@@ -166,12 +173,37 @@ func (r *Registry) Join(src *Registry, l *lifecycle.Lifecycle, match func(*Entry
 				}
 			}
 		}
+		if changed[0] && current != nil {
+			for e, added := range b.entries {
+				if !added || e.Provider == nil || e.Contract == nil {
+					continue
+				}
+				for t, list := range current.providers {
+					for _, other := range list {
+						if other.Contract != e.Contract || (t == e.Type && other.Instance != e.Instance) || !other.Active() {
+							continue
+						}
+						for item := range b.entries {
+							value, _ := item.imports.Load(r)
+							owners := value.(map[*lifecycle.Lifecycle]*batch)
+							delete(owners, l)
+							if len(owners) == 0 {
+								item.imports.Delete(r)
+							}
+						}
+						clear(b.entries)
+						cleanup = b.handle
+						return errors.New("join: conflicting contract type or provider instance")
+					}
+				}
+			}
+		}
 		if r.data.CompareAndSwap(current, next) {
 			break
 		}
 	}
 	for e, added := range b.entries {
-		if added && e.Dependency != nil {
+		if added && e.Provider != nil {
 			if ch, ok := r.changed.LoadAndDelete(e.Type); ok {
 				close(ch.(chan struct{}))
 			}
