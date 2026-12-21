@@ -1,6 +1,6 @@
 package key
 
-import impl "nodus/internal/key"
+import impl "github.com/veynu/nodus/internal/key"
 
 type Key[T any] = impl.Key[T]
 type Store = impl.Store

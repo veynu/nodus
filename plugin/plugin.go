@@ -1,8 +1,8 @@
 package plugin
 
 import (
-	"nodus"
-	impl "nodus/internal/plugin"
+	"github.com/veynu/nodus"
+	impl "github.com/veynu/nodus/internal/plugin"
 )
 
 type Plugin = impl.Plugin

@@ -6,7 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"nodus/internal/utils"
+	"github.com/veynu/nodus/internal/utils"
 )
 
 type graph struct {

@@ -1,9 +1,9 @@
 package event
 
 import (
-	impl "nodus/internal/event"
-	"nodus/internal/scope"
-	"nodus/lifecycle"
+	impl "github.com/veynu/nodus/internal/event"
+	"github.com/veynu/nodus/internal/scope"
+	"github.com/veynu/nodus/lifecycle"
 )
 
 type Events = impl.Events

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io"
 
-	"nodus/internal/utils"
+	"github.com/veynu/nodus/internal/utils"
 )
 
 type ErrorHandler func(*Context, error) error

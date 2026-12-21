@@ -5,8 +5,8 @@ import (
 	"errors"
 	"io"
 
-	"nodus/internal/lifecycle"
-	"nodus/internal/service"
+	"github.com/veynu/nodus/internal/lifecycle"
+	"github.com/veynu/nodus/internal/service"
 )
 
 func (c *Context) Run(fn func(*Context) error, options ...RunOptions) (io.Closer, error) {

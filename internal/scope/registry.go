@@ -9,8 +9,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"nodus/internal/lifecycle"
-	"nodus/internal/utils"
+	"github.com/veynu/nodus/internal/lifecycle"
+	"github.com/veynu/nodus/internal/utils"
 )
 
 type snapshot struct {

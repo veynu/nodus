@@ -4,7 +4,7 @@ import (
 	"io"
 	"reflect"
 
-	"nodus/internal/lifecycle"
+	"github.com/veynu/nodus/internal/lifecycle"
 )
 
 type batch struct {

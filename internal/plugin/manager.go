@@ -10,9 +10,9 @@ import (
 
 	"github.com/parquet-go/bitpack/unsafecast"
 
-	"nodus/internal/core"
-	"nodus/internal/lifecycle"
-	"nodus/internal/utils"
+	"github.com/veynu/nodus/internal/core"
+	"github.com/veynu/nodus/internal/lifecycle"
+	"github.com/veynu/nodus/internal/utils"
 )
 
 type stateError struct {

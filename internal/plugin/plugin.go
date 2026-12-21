@@ -1,6 +1,6 @@
 package plugin
 
-import "nodus/internal/core"
+import "github.com/veynu/nodus/internal/core"
 
 type Plugin interface {
 	Enable(*core.Context) error

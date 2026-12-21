@@ -3,8 +3,8 @@ package lifecycle
 import (
 	"context"
 
-	impl "nodus/internal/lifecycle"
-	"nodus/internal/utils"
+	impl "github.com/veynu/nodus/internal/lifecycle"
+	"github.com/veynu/nodus/internal/utils"
 )
 
 type Lifecycle = impl.Lifecycle

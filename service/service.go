@@ -1,9 +1,9 @@
 package service
 
 import (
-	"nodus/internal/scope"
-	impl "nodus/internal/service"
-	"nodus/lifecycle"
+	"github.com/veynu/nodus/internal/scope"
+	impl "github.com/veynu/nodus/internal/service"
+	"github.com/veynu/nodus/lifecycle"
 )
 
 type Services = impl.Services

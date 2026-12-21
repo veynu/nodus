@@ -5,7 +5,7 @@ import (
 	"io"
 	"sync/atomic"
 
-	"nodus/internal/utils"
+	"github.com/veynu/nodus/internal/utils"
 )
 
 type registration struct {

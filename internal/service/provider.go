@@ -8,7 +8,7 @@ import (
 	"slices"
 	"unicode/utf8"
 
-	"nodus/internal/scope"
+	"github.com/veynu/nodus/internal/scope"
 )
 
 type Options struct {

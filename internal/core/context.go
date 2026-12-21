@@ -4,11 +4,11 @@ import (
 	"reflect"
 	"slices"
 
-	"nodus/internal/event"
-	"nodus/internal/key"
-	"nodus/internal/lifecycle"
-	"nodus/internal/scope"
-	"nodus/internal/service"
+	"github.com/veynu/nodus/internal/event"
+	"github.com/veynu/nodus/internal/key"
+	"github.com/veynu/nodus/internal/lifecycle"
+	"github.com/veynu/nodus/internal/scope"
+	"github.com/veynu/nodus/internal/service"
 )
 
 type life = lifecycle.Lifecycle

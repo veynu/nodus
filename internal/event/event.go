@@ -1,8 +1,8 @@
 package event
 
 import (
-	"nodus/internal/lifecycle"
-	"nodus/internal/scope"
+	"github.com/veynu/nodus/internal/lifecycle"
+	"github.com/veynu/nodus/internal/scope"
 )
 
 type Stoppable interface {

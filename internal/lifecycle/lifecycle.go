@@ -6,7 +6,7 @@ import (
 	"math"
 	"sync/atomic"
 
-	"nodus/internal/utils"
+	"github.com/veynu/nodus/internal/utils"
 )
 
 var (

@@ -1,6 +1,6 @@
 package nodus
 
-import "nodus/internal/core"
+import "github.com/veynu/nodus/internal/core"
 
 type Context = core.Context
 type Selector = core.Selector

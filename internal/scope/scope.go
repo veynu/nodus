@@ -6,7 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"nodus/internal/lifecycle"
+	"github.com/veynu/nodus/internal/lifecycle"
 )
 
 type Entry struct {

@@ -7,8 +7,8 @@ import (
 	"reflect"
 	"slices"
 
-	"nodus/internal/lifecycle"
-	"nodus/internal/scope"
+	"github.com/veynu/nodus/internal/lifecycle"
+	"github.com/veynu/nodus/internal/scope"
 )
 
 var ErrUnavailable = errors.New("service unavailable")
